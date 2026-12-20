@@ -1,79 +1,68 @@
+
 name: Build APK
 
-on:
-push:
-workflow_dispatch:
+on: [push, workflow_dispatch]
 
 jobs:
-build:
-runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-latest
 
-steps:
-  - name: Checkout repository
-    uses: actions/checkout@v4
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  - name: Extract project ZIP
-    shell: bash
-    run: |
-      ZIP_FILE=$(find . -maxdepth 1 -type f -iname 'HP1020Print_v2.zip' -print -quit)
+      - name: Extract project ZIP
+        shell: bash
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname 'HP1020Print_v2.zip' -print -quit)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ZIP file not found"
+            exit 1
+          fi
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
 
-      if [ -z "$ZIP_FILE" ]; then
-        echo "ERROR: Project ZIP not found!"
-        exit 1
-      fi
+      - name: Find Android project
+        id: project
+        shell: bash
+        run: |
+          SETTINGS=$(find "$GITHUB_WORKSPACE/extracted" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
+          if [ -z "$SETTINGS" ]; then
+            echo "Gradle settings file not found"
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
-      mkdir -p extracted
-      unzip -q "$ZIP_FILE" -d extracted
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-  - name: Locate Android project
-    id: project
-    shell: bash
-    run: |
-      SETTINGS=$(find "$GITHUB_WORKSPACE/extracted" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
-      if [ -z "$SETTINGS" ]; then
-        echo "ERROR: settings.gradle not found!"
-        find extracted -maxdepth 4 -type f
-        exit 1
-      fi
+      - name: Build debug APK
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: gradle assembleDebug --no-daemon
 
-      PROJECT_DIR=$(dirname "$SETTINGS")
-      echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+      - name: Prepare APK
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          APK=$(find "${{ steps.project.outputs.dir }}" -type f -path '*/outputs/apk/debug/*.apk' -print -quit)
+          if [ -z "$APK" ]; then
+            echo "APK not found"
+            exit 1
+          fi
+          cp "$APK" artifacts/HP1020PRINT-v2-debug.apk
 
-      echo "Android project found: $PROJECT_DIR"
-
-  - name: Setup Java
-    uses: actions/setup-java@v4
-    with:
-      distribution: temurin
-      java-version: '17'
-
-  - name: Setup Gradle
-    uses: gradle/actions/setup-gradle@v4
-    with:
-      gradle-version: '8.7'
-
-  - name: Build debug APK
-    working-directory: ${{ steps.project.outputs.dir }}
-    run: gradle assembleDebug --no-daemon
-
-  - name: Copy APK to fixed path
-    shell: bash
-    run: |
-      mkdir -p "$GITHUB_WORKSPACE/artifacts"
-
-      APK=$(find "${{ steps.project.outputs.dir }}" -type f -path '*/outputs/apk/debug/*.apk' -print -quit)
-
-      if [ -z "$APK" ]; then
-        echo "ERROR: Debug APK not found!"
-        exit 1
-      fi
-
-      cp "$APK" "$GITHUB_WORKSPACE/artifacts/HP1020PRINT-v2-debug.apk"
-
-  - name: Upload APK
-    uses: actions/upload-artifact@v4
-    with:
-      name: HP1020PRINT-apk
-      path: artifacts/HP1020PRINT-v2-debug.apk
-      if-no-files-found: error
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: HP1020PRINT-apk
+          path: artifacts/HP1020PRINT-v2-debug.apk
+          if-no-files-found: error
